@@ -96,13 +96,7 @@ async function fixStuckGame(roomId) {
     const latestGame = await Game.findOne({ roomId }).sort({ gameNumber: -1 }).lean();
     const nextNumber = (latestGame?.gameNumber || 0) + 1;
     
-    // Shuffle numbers
-    const nums = [];
-    for (let i = 1; i <= 75; i++) nums.push(i);
-    for (let i = nums.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [nums[i], nums[j]] = [nums[j], nums[i]];
-    }
+    const nums = require('./src/utils/bingo').shuffledNumbers();
     
     const newGame = await Game.create({
       gameId: String(nextNumber).padStart(10, '0'),

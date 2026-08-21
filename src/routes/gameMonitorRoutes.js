@@ -2,6 +2,7 @@
 const router = express.Router();
 const Game = require('../models/Game');
 const { protect, authorize } = require('../middleware/auth');
+const { parsePage, buildPageInfo } = require('../utils/pagination');
 
 // Get active game status
 router.get('/active', protect, authorize('admin','superadmin'), async (req, res) => {
@@ -13,14 +14,14 @@ router.get('/active', protect, authorize('admin','superadmin'), async (req, res)
 
 // Get game history
 router.get('/history', protect, authorize('admin','superadmin'), async (req, res) => {
-  const { page = 1, limit = 20 } = req.query;
+  const { page, limit, skip } = parsePage(req.query);
   const games = await Game.find({ status: 'completed' })
     .select('gameId gameNumber roomId status playerCount totalCards prizePool winners commission startTime endTime')
     .sort({ endTime: -1 })
-    .skip((page - 1) * limit)
-    .limit(parseInt(limit));
+    .skip(skip)
+    .limit(limit);
   const total = await Game.countDocuments({ status: 'completed' });
-  res.json({ success: true, games, pagination: { page: parseInt(page), limit: parseInt(limit), total, pages: Math.ceil(total / limit) } });
+  res.json({ success: true, games, pagination: buildPageInfo(page, limit, total) });
 });
 
 // Get game details

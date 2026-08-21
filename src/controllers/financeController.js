@@ -3,6 +3,9 @@ const Transaction = require('../models/Transaction');
 const Withdrawal = require('../models/Withdrawal');
 const Notification = require('../models/Notification');
 const AppError = require('../utils/AppError');
+const { parsePage, buildPageInfo } = require('../utils/pagination');
+const { applyDateRange, findUserIdsMatching } = require('../utils/queryFilters');
+const { applyBalanceChange } = require('../services/balanceService');
 
 // Add balance to user
 exports.addBalance = async (req, res, next) => {
@@ -12,21 +15,21 @@ exports.addBalance = async (req, res, next) => {
     if (!amount || amount <= 0) return next(new AppError('Amount must be positive', 400));
     const user = await User.findById(userId);
     if (!user) return next(new AppError('User not found', 404));
-    const balanceBefore = user.walletBalance;
-    user.walletBalance += parseFloat(amount);
-    await user.save();
-    const balanceAfter = user.walletBalance;
-    const transaction = await Transaction.create({
-      user: userId, userId: userId, type: type || 'cash', amount: parseFloat(amount),
-      balanceBefore, balanceAfter, direction: 'credit', status: 'completed',
-      performedBy: req.user._id, performedByRole: req.user.role,
-      reference: reference || ('ADD-' + Date.now().toString(36).toUpperCase()),
-      description: description || 'Balance added by ' + req.user.role,
-    });
-    await Notification.create({
-      user: userId, type: 'balance_added', title: 'Balance Added 💰',
-      message: '+' + parseFloat(amount) + ' ETB. New balance: ' + balanceAfter + ' ETB',
-      priority: 'high', amount: parseFloat(amount), transactionId: transaction._id,
+    const balanceAfter = user.walletBalance + parseFloat(amount);
+    const { transaction } = await applyBalanceChange({
+      user,
+      delta: parseFloat(amount),
+      transaction: {
+        user: userId, type: type || 'cash',
+        performedBy: req.user._id, performedByRole: req.user.role,
+        reference: reference || ('ADD-' + Date.now().toString(36).toUpperCase()),
+        description: description || 'Balance added by ' + req.user.role,
+      },
+      notification: {
+        type: 'balance_added', title: 'Balance Added 💰',
+        message: '+' + parseFloat(amount) + ' ETB. New balance: ' + balanceAfter + ' ETB',
+        priority: 'high', amount: parseFloat(amount),
+      },
     });
     res.status(200).json({ success: true, data: { user: { _id: user._id, fullName: user.fullName, walletBalance: user.walletBalance }, transaction } });
   } catch (error) { next(error); }
@@ -41,20 +44,21 @@ exports.deductBalance = async (req, res, next) => {
     const user = await User.findById(userId);
     if (!user) return next(new AppError('User not found', 404));
     if (user.walletBalance < amount) return next(new AppError('Insufficient balance', 400));
-    const balanceBefore = user.walletBalance;
-    user.walletBalance -= parseFloat(amount);
-    await user.save();
-    const balanceAfter = user.walletBalance;
-    const transaction = await Transaction.create({
-      user: userId, userId: userId, type, amount: parseFloat(amount),
-      balanceBefore, balanceAfter, direction: 'debit', status: 'completed',
-      performedBy: req.user._id, performedByRole: req.user.role,
-      description: description || 'Balance deducted',
-    });
-    await Notification.create({
-      user: userId, type: 'balance_deducted', title: 'Balance Deducted',
-      message: '-' + parseFloat(amount) + ' ETB. New balance: ' + balanceAfter + ' ETB',
-      priority: 'high', amount: parseFloat(amount), transactionId: transaction._id,
+    const balanceAfter = user.walletBalance - parseFloat(amount);
+    const { transaction } = await applyBalanceChange({
+      user,
+      delta: -parseFloat(amount),
+      // this endpoint stores the magnitude, direction carries the sign
+      transaction: {
+        user: userId, type, amount: parseFloat(amount),
+        performedBy: req.user._id, performedByRole: req.user.role,
+        description: description || 'Balance deducted',
+      },
+      notification: {
+        type: 'balance_deducted', title: 'Balance Deducted',
+        message: '-' + parseFloat(amount) + ' ETB. New balance: ' + balanceAfter + ' ETB',
+        priority: 'high', amount: parseFloat(amount),
+      },
     });
     res.status(200).json({ success: true, data: { user: { _id: user._id, fullName: user.fullName, walletBalance: user.walletBalance }, transaction } });
   } catch (error) { next(error); }
@@ -64,22 +68,15 @@ exports.deductBalance = async (req, res, next) => {
 exports.getUserTransactions = async (req, res, next) => {
   try {
     const { userId } = req.params;
-    const { page = 1, limit = 20, type, startDate, endDate } = req.query;
+    const { type, startDate, endDate } = req.query;
+    const { page, limit, skip } = parsePage(req.query);
     const query = { user: userId };
     if (type) query.type = type;
-    if (userId) {
-      const users = await User.find({ 
-        $or: [
-          { fullName: { $regex: userId, $options: 'i' } }, 
-          { phone: { $regex: userId, $options: 'i' } }
-        ] 
-      }).select('_id');
-      query.userId = { $in: users.map(u => u._id) };
-    }
-    if (startDate || endDate) { query.createdAt = {}; if (startDate) query.createdAt.$gte = new Date(startDate); if (endDate) query.createdAt.$lte = new Date(endDate); }
-    const transactions = await Transaction.find(query).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(parseInt(limit)).populate('performedBy', 'fullName role');
+    if (userId) query.userId = { $in: await findUserIdsMatching(User, userId) };
+    applyDateRange(query, startDate, endDate);
+    const transactions = await Transaction.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit).populate('performedBy', 'fullName role');
     const total = await Transaction.countDocuments(query);
-    res.status(200).json({ success: true, data: { transactions, pagination: { page: parseInt(page), limit: parseInt(limit), total, pages: Math.ceil(total / limit) } } });
+    res.status(200).json({ success: true, data: { transactions, pagination: buildPageInfo(page, limit, total) } });
   } catch (error) { next(error); }
 };
 
@@ -88,17 +85,9 @@ exports.getReconciliation = async (req, res, next) => {
   try {
     const { startDate, endDate, type, userId, accountType } = req.query;
     const query = {};
-    if (startDate || endDate) { query.createdAt = {}; if (startDate) query.createdAt.$gte = new Date(startDate); if (endDate) query.createdAt.$lte = new Date(endDate); }
+    applyDateRange(query, startDate, endDate);
     if (type) query.type = type;
-    if (userId) {
-      const users = await User.find({ 
-        $or: [
-          { fullName: { $regex: userId, $options: 'i' } }, 
-          { phone: { $regex: userId, $options: 'i' } }
-        ] 
-      }).select('_id');
-      query.userId = { $in: users.map(u => u._id) };
-    }
+    if (userId) query.userId = { $in: await findUserIdsMatching(User, userId) };
     const summary = await Transaction.aggregate([
       { $match: query },
       { $group: { _id: '$type', totalAmount: { $sum: '$amount' }, count: { $sum: 1 }, creditTotal: { $sum: { $cond: [{ $eq: ['$direction', 'credit'] }, '$amount', 0] } }, debitTotal: { $sum: { $cond: [{ $eq: ['$direction', 'debit'] }, '$amount', 0] } } } },
@@ -113,12 +102,13 @@ exports.getReconciliation = async (req, res, next) => {
 // Get withdrawals
 exports.getWithdrawals = async (req, res, next) => {
   try {
-    const { status, page = 1, limit = 50 } = req.query;
+    const { status } = req.query;
+    const { page, limit, skip } = parsePage(req.query, 50);
     const query = {};
     if (status && status !== 'all') query.status = status;
-    const withdrawals = await Withdrawal.find(query).populate('user', 'fullName phone walletBalance').populate('reviewedBy', 'fullName').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(parseInt(limit));
+    const withdrawals = await Withdrawal.find(query).populate('user', 'fullName phone walletBalance').populate('reviewedBy', 'fullName').sort({ createdAt: -1 }).skip(skip).limit(limit);
     const total = await Withdrawal.countDocuments(query);
-    res.status(200).json({ success: true, data: { withdrawals, total, pagination: { page: parseInt(page), limit: parseInt(limit), total, pages: Math.ceil(total / limit) } } });
+    res.status(200).json({ success: true, data: { withdrawals, total, pagination: buildPageInfo(page, limit, total) } });
   } catch (error) { next(error); }
 };
 
@@ -126,13 +116,14 @@ exports.getWithdrawals = async (req, res, next) => {
 exports.getUserNotifications = async (req, res, next) => {
   try {
     const { userId } = req.params;
-    const { page = 1, limit = 20, unreadOnly } = req.query;
+    const { unreadOnly } = req.query;
+    const { page, limit, skip } = parsePage(req.query);
     const query = { user: userId };
     if (unreadOnly === 'true') query.isRead = false;
-    const notifications = await Notification.find(query).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(parseInt(limit));
+    const notifications = await Notification.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit);
     const total = await Notification.countDocuments(query);
     const unreadCount = await Notification.countDocuments({ user: userId, isRead: false });
-    res.status(200).json({ success: true, data: { notifications, unreadCount, pagination: { page: parseInt(page), limit: parseInt(limit), total, pages: Math.ceil(total / limit) } } });
+    res.status(200).json({ success: true, data: { notifications, unreadCount, pagination: buildPageInfo(page, limit, total) } });
   } catch (error) { next(error); }
 };
 
@@ -159,24 +150,15 @@ exports.markAllNotificationsRead = async (req, res, next) => {
 // Get all transactions for admin journal
 exports.getAllTransactions = async (req, res, next) => {
   try {
-    const { page = 1, limit = 50, type, userId, startDate, endDate } = req.query;
+    const { type, userId, startDate, endDate } = req.query;
+    const { page, limit, skip } = parsePage(req.query, 50);
     const query = {};
     if (type && type !== 'all') query.type = type;
-    if (startDate || endDate) { 
-      query.createdAt = {}; 
-      if (startDate) query.createdAt.$gte = new Date(startDate); 
-      if (endDate) query.createdAt.$lte = new Date(endDate); 
-    }
+    applyDateRange(query, startDate, endDate);
     
     // User filter — search by name or phone
     if (userId) {
-      const users = await User.find({ 
-        $or: [
-          { fullName: { $regex: userId, $options: 'i' } }, 
-          { phone: { $regex: userId, $options: 'i' } }
-        ] 
-      }).select('_id');
-      const userIds = users.map(u => u._id);
+      const userIds = await findUserIdsMatching(User, userId);
       query.$or = [
         { user: { $in: userIds } }, 
         { userId: { $in: userIds } }
@@ -187,22 +169,14 @@ exports.getAllTransactions = async (req, res, next) => {
       .populate('user', 'fullName phone')
       .populate('userId', 'fullName phone')
       .sort({ createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(parseInt(limit));
+      .skip(skip)
+      .limit(limit);
     
     const total = await Transaction.countDocuments(query);
     
     res.status(200).json({ 
       success: true, 
-      data: { 
-        transactions, 
-        pagination: { 
-          page: parseInt(page), 
-          limit: parseInt(limit), 
-          total, 
-          pages: Math.ceil(total / limit) 
-        } 
-      } 
+      data: { transactions, pagination: buildPageInfo(page, limit, total) } 
     });
   } catch (error) { next(error); }
 };

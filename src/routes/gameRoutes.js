@@ -6,6 +6,7 @@ const Card = require('../models/Card');
 const Transaction = require('../models/Transaction');
 const User = require('../models/User');
 const { protect, authorize } = require('../middleware/auth');
+const bingo = require('../utils/bingo');
 
 // ============================================
 // GAME CONFIG
@@ -256,12 +257,7 @@ router.post('/admin/force-end/:roomId', protect, authorize('admin', 'superadmin'
         const config = await GameConfig.findOne({ roomId: req.params.roomId });
         const lastNum = await Game.getLatestGameNumber(req.params.roomId);
 
-        const nums = [];
-        for (let i = 1; i <= 75; i++) nums.push(i);
-        for (let i = nums.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            [nums[i], nums[j]] = [nums[j], nums[i]];
-        }
+        const nums = bingo.shuffledNumbers();
 
         const newGame = await Game.create({
             gameId: String(lastNum + 1).padStart(10, '0'),
