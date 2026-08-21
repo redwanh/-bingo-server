@@ -57,8 +57,8 @@ class GameSocket {
         console.log('✅ [AUTH] Success:', socket.username);
         next();
       } catch (e) { 
-        console.log('❌ [AUTH] Unexpected error:', e.message);
-        next(new Error('Invalid token')); 
+        console.error('❌ [AUTH] Unexpected error:', e);
+        next(new Error('Authentication failed')); 
       }
     });
 
@@ -426,6 +426,7 @@ class GameSocket {
             socket.emit('mainBingoNumberMarked', { cardId: data.cardId, grid: card.grid });
           }
         } catch (e) {
+          console.error('❌ [MARK NUMBER] Error:', e);
           socket.emit('mainBingoError', { message: e.message });
         }
       });
@@ -450,6 +451,7 @@ class GameSocket {
             socket.emit('bingoRejected', result);
           }
         } catch (e) {
+          console.error('❌ [CALL BINGO] Error:', e);
           socket.emit('bingoError', { message: e.message });
         }
       });
@@ -458,6 +460,7 @@ class GameSocket {
         try {
           await this.engine.cards.previewCard(roomId, socket.userId);
         } catch (e) {
+          console.error('❌ [PREVIEW CARD] Error:', e);
           socket.emit('error', { message: e.message });
         }
       });
@@ -475,6 +478,7 @@ class GameSocket {
             });
           }
         } catch (e) {
+          console.error('❌ [REGISTER CARD] Error:', e);
           if (typeof callback === 'function') {
             callback({ status: 'error', message: e.message });
           } else {
@@ -487,6 +491,7 @@ class GameSocket {
         try {
           await this.engine.cards.cancelPreviewCard(roomId, socket.userId, cardId);
         } catch (e) {
+          console.error('❌ [CANCEL PREVIEW] Error:', e);
           socket.emit('error', { message: e.message });
         }
       });
@@ -495,6 +500,7 @@ class GameSocket {
         try {
           await this.engine.cards.previewCards(data.roomId, socket.userId, data.quantity);
         } catch (e) {
+          console.error('❌ [PREVIEW CARDS] Error:', e);
           socket.emit('error', { message: e.message });
         }
       });
@@ -521,9 +527,13 @@ class GameSocket {
         this.engine.removeUserSocket(socket.userId);
         
         setTimeout(async () => {
-          const user = await User.findById(socket.userId);
-          if (user && user.currentSocketId === socket.id) {
-            await User.findByIdAndUpdate(socket.userId, { currentSocketId: null });
+          try {
+            const user = await User.findById(socket.userId);
+            if (user && user.currentSocketId === socket.id) {
+              await User.findByIdAndUpdate(socket.userId, { currentSocketId: null });
+            }
+          } catch (e) {
+            console.error(`❌ [DISCONNECT] Failed to clear socket for user ${socket.userId}:`, e);
           }
         }, 30000);
       });

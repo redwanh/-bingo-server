@@ -92,9 +92,17 @@ class SMSService {
             body: JSON.stringify({ chat_id: user.telegramChatId, text: message })
           }
         );
-        return { success: response.ok, provider: 'telegram' };
+        if (!response.ok) {
+          const body = await response.text().catch(() => '');
+          console.error(`Telegram send failed (${response.status}):`, body);
+          return { success: false, provider: 'telegram', reason: `Telegram API error ${response.status}` };
+        }
+        return { success: true, provider: 'telegram' };
       }
-    } catch (e) { console.error('Telegram error:', e.message); }
+    } catch (e) {
+      console.error('Telegram error:', e);
+      return { success: false, provider: 'telegram', reason: e.message };
+    }
     return { success: false, provider: 'telegram', reason: 'No chat ID' };
   }
 }

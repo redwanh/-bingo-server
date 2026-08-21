@@ -11,9 +11,16 @@ class RecoveryService {
       updatedAt: { $lt: new Date(Date.now() - 30000) }
     });
     
+    const failures = [];
     for (const game of stuckGames) {
-      await this.decide(game);
+      try {
+        await this.decide(game);
+      } catch (e) {
+        failures.push({ gameId: game._id.toString(), roomId: game.roomId, error: e.message });
+        console.error(`❌ [RECOVERY] Failed to recover game ${game._id} (${game.roomId}):`, e);
+      }
     }
+    return { recovered: stuckGames.length - failures.length, failures };
   }
 
   async decide(game) {
@@ -114,19 +121,23 @@ class RecoveryService {
   }
 
   async createNewGame(roomId, delay) {
-    return new Promise(resolve => setTimeout(async () => {
-      const config = await GameConfig.findOne({ roomId, isActive: true });
-      if (!config) { resolve(false); return; }
-      const lastNum = await Game.getLatestGameNumber(roomId);
-      const newGame = await Game.create({
-        gameId: String(lastNum + 1).padStart(10, '0'),
-        gameNumber: lastNum + 1, roomId, status: 'scheduled',
-        allNumbers: this.engine.shuffleNumbers(),
-        timerDuration: config.waitTimeSeconds
-      });
-      this.engine.games.set(roomId, newGame);
-      this.engine.io.to(roomId).emit('newGameCreated', { gameId: newGame.gameId, gameNumber: newGame.gameNumber });
-      resolve(true);
+    return new Promise((resolve, reject) => setTimeout(async () => {
+      try {
+        const config = await GameConfig.findOne({ roomId, isActive: true });
+        if (!config) { resolve(false); return; }
+        const lastNum = await Game.getLatestGameNumber(roomId);
+        const newGame = await Game.create({
+          gameId: String(lastNum + 1).padStart(10, '0'),
+          gameNumber: lastNum + 1, roomId, status: 'scheduled',
+          allNumbers: this.engine.shuffleNumbers(),
+          timerDuration: config.waitTimeSeconds
+        });
+        this.engine.games.set(roomId, newGame);
+        this.engine.io.to(roomId).emit('newGameCreated', { gameId: newGame.gameId, gameNumber: newGame.gameNumber });
+        resolve(true);
+      } catch (e) {
+        reject(e);
+      }
     }, delay));
   }
 }

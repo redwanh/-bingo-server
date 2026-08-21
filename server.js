@@ -11,6 +11,8 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 const connectDB = require('./src/config/database');
 const errorHandler = require('./src/middleware/errorHandler');
+const notFound = require('./src/middleware/notFound');
+const logger = require('./src/utils/logger');
 const MainBingoEngine = require('./src/services/mainBingoEngine');
 const GameEngine = require('./src/engine');
 const GameSocket = require('./src/socket/gameSocket');
@@ -113,6 +115,7 @@ if (clientBuildPath) {
     buildPaths.forEach(p => console.log('  ', p, fs.existsSync(p) ? '✅' : '❌'));
 }
 
+app.use(notFound);
 app.use(errorHandler);
 
 // SERVER & SOCKET SETUP
@@ -142,7 +145,7 @@ async function startServer() {
             ]);
             console.log('✅ FB indexes ready');
         } catch (idxErr) {
-            console.warn('⚠️ FB indexes warning:', idxErr.message);
+            logger.warn('FB index creation failed', { error: idxErr.message, stack: idxErr.stack });
         }
 
         await require('./src/models/indexes')();
@@ -190,18 +193,54 @@ try {
         }
     }
 } catch (err) {
-    console.error('❌ FB: Error creating first games:', err.message);
+    logger.error('FB: Error creating first games', { error: err.message, stack: err.stack });
 }
+
+        server.on('error', (err) => {
+            logger.error('HTTP server error', { error: err.message, code: err.code, stack: err.stack });
+            if (err.code === 'EADDRINUSE') process.exit(1);
+        });
 
         server.listen(PORT, () => {
             console.log(`🚀 Server running on port ${PORT} in ${NODE_ENV} mode`);
         });
 
     } catch (error) {
-        console.error('❌ Failed to start server:', error.message);
+        logger.error('Failed to start server', { error: error.message, stack: error.stack });
         process.exit(1);
     }
 }
+
+// ══════════════════════════════════════
+// PROCESS-LEVEL ERROR HANDLING
+// ══════════════════════════════════════
+let shuttingDown = false;
+
+function shutdown(reason, exitCode) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.warn('Shutting down server', { reason });
+
+    const forceExit = setTimeout(() => process.exit(exitCode), 10000);
+    forceExit.unref();
+
+    server.close(() => {
+        io.close(() => process.exit(exitCode));
+    });
+}
+
+process.on('unhandledRejection', (reason) => {
+    const error = reason instanceof Error ? reason : new Error(String(reason));
+    logger.error('Unhandled promise rejection', { error: error.message, stack: error.stack });
+});
+
+process.on('uncaughtException', (error) => {
+    logger.error('Uncaught exception', { error: error.message, stack: error.stack });
+    shutdown('uncaughtException', 1);
+});
+
+process.on('SIGTERM', () => shutdown('SIGTERM', 0));
+process.on('SIGINT', () => shutdown('SIGINT', 0));
 
 startServer();
 

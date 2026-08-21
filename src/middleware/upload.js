@@ -1,6 +1,7 @@
 ﻿// middleware/upload.js
 const multer = require('multer');
 const path = require('path');
+const AppError = require('../utils/AppError');
 
 const storage = multer.diskStorage({
   destination: function (req, file, cb) {
@@ -18,7 +19,7 @@ const fileFilter = (req, file, cb) => {
   if (allowedTypes.includes(file.mimetype)) {
     cb(null, true);
   } else {
-    cb(new Error('Only JPEG, PNG, WebP, and SVG images are allowed'), false);
+    cb(new AppError('Only JPEG, PNG, WebP, and SVG images are allowed', 400), false);
   }
 };
 
