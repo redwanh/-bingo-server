@@ -3,20 +3,7 @@ require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') }
 const mongoose = require('mongoose');
 const FB_Card = require('../src/models/FB_Card');
 
-const ranges = { B: [1,15], I: [16,30], N: [31,45], G: [46,60], O: [61,75] };
-
-function generateGrid() {
-  const grid = {};
-  for (const [col, [min, max]] of Object.entries(ranges)) {
-    const set = new Set();
-    while (set.size < 5) {
-      set.add(Math.floor(Math.random() * (max - min + 1)) + min);
-    }
-    grid[col] = Array.from(set).map(n => ({ number: n, isMarked: false }));
-  }
-  grid.N[2] = { number: 0, isMarked: true };
-  return grid;
-}
+const { generateGrid } = require('../src/utils/bingo');
 
 async function run() {
   await mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/bingo');

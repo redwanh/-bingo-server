@@ -1,3 +1,5 @@
+const { detectWinFromSet } = require('../winDetection');
+
 class BingoService {
   constructor(engine) { 
     this.engine = engine;
@@ -5,74 +7,15 @@ class BingoService {
     this.drawnSetCache = new Map();
   }
 
-  // 🔧 OPTIMIZED: checkWin with early returns and pre-computed sets
+  // Win type ('line' | 'four_corners' | null) including the last-number rule
   checkWin(card, drawnNumbers, config) {
-    // Use cached set or build once
-    const drawnSet = new Set(drawnNumbers.map(d => d.number));
-    const cols = ['B', 'I', 'N', 'G', 'O'];
-    
-    // Last number check (config-based)
     if (config?.isLastNumberCalledBingo && drawnNumbers.length > 0) {
       const lastCalled = drawnNumbers[drawnNumbers.length - 1];
       const lastCell = card.grid[lastCalled.letter]?.find(c => c.number === lastCalled.number);
       if (!lastCell) return null;
     }
     
-    // 🔧 Check rows (horizontal lines) - most common win
-    for (let r = 0; r < 5; r++) {
-      // Skip middle row if it's the FREE space row? No, check all rows
-      let rowComplete = true;
-      for (let ci = 0; ci < 5; ci++) {
-        const col = cols[ci];
-        // Skip FREE space (center of N column, row 2)
-        if (col === 'N' && r === 2) continue;
-        if (!drawnSet.has(card.grid[col][r].number)) {
-          rowComplete = false;
-          break;
-        }
-      }
-      if (rowComplete) return 'line';
-    }
-    
-    // 🔧 Check columns (vertical lines)
-    for (let ci = 0; ci < 5; ci++) {
-      const col = cols[ci];
-      let colComplete = true;
-      for (let r = 0; r < 5; r++) {
-        if (col === 'N' && r === 2) continue;
-        if (!drawnSet.has(card.grid[col][r].number)) {
-          colComplete = false;
-          break;
-        }
-      }
-      if (colComplete) return 'line';
-    }
-    
-    // 🔧 Check diagonals
-    let diag1 = true, diag2 = true;
-    for (let i = 0; i < 5; i++) {
-      // Diagonal 1: B0, I1, N2(free), G3, O4
-      if (!(cols[i] === 'N' && i === 2) && !drawnSet.has(card.grid[cols[i]][i].number)) {
-        diag1 = false;
-      }
-      // Diagonal 2: O0, G1, N2(free), I3, B4
-      if (!(cols[4 - i] === 'N' && i === 2) && !drawnSet.has(card.grid[cols[4 - i]][i].number)) {
-        diag2 = false;
-      }
-      // Early exit if both diagonals already failed
-      if (!diag1 && !diag2) break;
-    }
-    if (diag1 || diag2) return 'line';
-    
-    // 🔧 Check four corners
-    if (drawnSet.has(card.grid.B[0].number) && 
-        drawnSet.has(card.grid.O[0].number) && 
-        drawnSet.has(card.grid.B[4].number) && 
-        drawnSet.has(card.grid.O[4].number)) {
-      return 'four_corners';
-    }
-    
-    return null;
+    return this.checkWinWithSet(card, new Set(drawnNumbers.map(d => d.number)));
   }
 
   // 🔧 OPTIMIZED: callBingo with fewer DB calls and parallel operations
@@ -209,67 +152,17 @@ class BingoService {
         continue;
       }
       
-      const winType = this.checkWinWithSet(card, drawnSet, config);
+      const winType = this.checkWinWithSet(card, drawnSet);
       results.push({ cardId: card._id, winType });
     }
     
     return results;
   }
 
-  // 🔧 OPTIMIZED: checkWin variant that accepts pre-built set
-  checkWinWithSet(card, drawnSet, config) {
-    const cols = ['B', 'I', 'N', 'G', 'O'];
-    
-    // Last number check
-    if (config?.isLastNumberCalledBingo) {
-      // This variant doesn't have lastCalled info, skip this check
-      // The caller should handle last number validation separately
-    }
-    
-    // Check rows
-    for (let r = 0; r < 5; r++) {
-      let rowComplete = true;
-      for (let ci = 0; ci < 5; ci++) {
-        if (cols[ci] === 'N' && r === 2) continue;
-        if (!drawnSet.has(card.grid[cols[ci]][r].number)) {
-          rowComplete = false;
-          break;
-        }
-      }
-      if (rowComplete) return 'line';
-    }
-    
-    // Check columns
-    for (let ci = 0; ci < 5; ci++) {
-      let colComplete = true;
-      for (let r = 0; r < 5; r++) {
-        if (cols[ci] === 'N' && r === 2) continue;
-        if (!drawnSet.has(card.grid[cols[ci]][r].number)) {
-          colComplete = false;
-          break;
-        }
-      }
-      if (colComplete) return 'line';
-    }
-    
-    // Check diagonals
-    let diag1 = true, diag2 = true;
-    for (let i = 0; i < 5; i++) {
-      if (!(cols[i] === 'N' && i === 2) && !drawnSet.has(card.grid[cols[i]][i].number)) diag1 = false;
-      if (!(cols[4 - i] === 'N' && i === 2) && !drawnSet.has(card.grid[cols[4 - i]][i].number)) diag2 = false;
-      if (!diag1 && !diag2) break;
-    }
-    if (diag1 || diag2) return 'line';
-    
-    // Four corners
-    if (drawnSet.has(card.grid.B[0].number) && 
-        drawnSet.has(card.grid.O[0].number) && 
-        drawnSet.has(card.grid.B[4].number) && 
-        drawnSet.has(card.grid.O[4].number)) {
-      return 'four_corners';
-    }
-    
-    return null;
+  // Variant that accepts a pre-built set of drawn numbers.
+  // The last-number rule needs the call order, so callers must validate it separately.
+  checkWinWithSet(card, drawnSet) {
+    return detectWinFromSet(card, drawnSet)?.type || null;
   }
 
   // 🔧 Clear cache when game ends

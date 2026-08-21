@@ -10,6 +10,7 @@ const GameConfig = require('../models/GameConfig');
 const Card = require('../models/FB_Card');
 const Transaction = require('../models/Transaction');
 const User = require('../models/User');
+const { parsePage, buildPageInfo } = require('../utils/pagination');
 
 const VALID_ROOMS = ['fb_fast_bingo_10', 'fb_fast_bingo_20', 'fb_fast_bingo_30'];
 const DEFAULT_ROOM = 'fb_fast_bingo_10';
@@ -104,17 +105,16 @@ router.get('/my-cards', protect, async (req, res) => {
 router.get('/history', protect, async (req, res) => {
   try {
     const roomId = getRoomId(req);
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 10;
+    const { page, limit, skip } = parsePage(req.query, 10);
 
     const games = await Game.find({ roomId, status: 'completed' })
-      .sort({ endTime: -1 }).skip((page - 1) * limit).limit(limit)
+      .sort({ endTime: -1 }).skip(skip).limit(limit)
       .select('gameId gameNumber prizePool winners playerCount totalCards endTime commission')
       .lean();
 
     const total = await Game.countDocuments({ roomId, status: 'completed' });
 
-    res.json({ games, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+    res.json({ games, pagination: buildPageInfo(page, limit, total) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -224,16 +224,15 @@ router.get('/admin/active', protect, authorize('admin', 'superadmin'), async (re
 router.get('/admin/history', protect, authorize('admin', 'superadmin'), async (req, res) => {
   try {
     const roomId = getRoomId(req);
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 5;
+    const { page, limit, skip } = parsePage(req.query, 5);
 
     const games = await Game.find({ roomId, status: 'completed' })
-      .sort({ endTime: -1 }).skip((page - 1) * limit).limit(limit)
+      .sort({ endTime: -1 }).skip(skip).limit(limit)
       .populate('winners.userId', 'username fullName phone').lean();
 
     const total = await Game.countDocuments({ roomId, status: 'completed' });
 
-    res.json({ games, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+    res.json({ games, pagination: buildPageInfo(page, limit, total) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

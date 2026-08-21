@@ -5,6 +5,8 @@ const Card = require('../models/Card');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 
+const bingo = require('../utils/bingo');
+
 const ROOM = 'main-bingo-room'; // 🔧 Define room constant
 
 // Helper to emit to main bingo room only
@@ -41,8 +43,7 @@ exports.setupGame = async (req, res) => {
     });
     
     const lastNum = await MainBingoGame.getLatestGameNumber();
-    const nums = []; for (let i = 1; i <= 75; i++) nums.push(i);
-    for (let i = nums.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [nums[i], nums[j]] = [nums[j], nums[i]]; }
+    const nums = bingo.shuffledNumbers();
     const game = await MainBingoGame.create({ gameId: String(lastNum + 1).padStart(10, '0'), gameNumber: lastNum + 1, configId: config._id, ruleId, status: 'setup', allNumbers: nums });
     
     // ✅ USE EXISTING POOL CARDS (don't create new ones)
@@ -417,8 +418,3 @@ exports.getStateForSocket = async (userId) => {
     return { active: false, message: 'Error: ' + e.message };
   }
 };
-function genCol(min, max) { 
-  const s = new Set(); 
-  while (s.size < 5) s.add(Math.floor(Math.random() * (max - min + 1)) + min); 
-  return Array.from(s).map(n => ({ number: n, isMarked: false })); 
-}

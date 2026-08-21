@@ -5,64 +5,7 @@
 // We don't need MongoDB for win detection tests
 // Just test the pure logic
 
-// Copy the checkWin function from the engine
-function checkWin(card, drawnNumbers) {
-  const cols = ['B', 'I', 'N', 'G', 'O'];
-  const drawnSet = new Set(drawnNumbers.map(d => d.number));
-
-  // Check rows (5)
-  for (let r = 0; r < 5; r++) {
-    let complete = true;
-    for (let c = 0; c < 5; c++) {
-      if (cols[c] === 'N' && r === 2) continue;
-      if (!drawnSet.has(card.grid[cols[c]][r].number)) {
-        complete = false;
-        break;
-      }
-    }
-    if (complete) return { type: 'line', cells: cols.map(c => ({ col: c, row: r })) };
-  }
-
-  // Check columns (5)
-  for (let c = 0; c < 5; c++) {
-    let complete = true;
-    for (let r = 0; r < 5; r++) {
-      if (cols[c] === 'N' && r === 2) continue;
-      if (!drawnSet.has(card.grid[cols[c]][r].number)) {
-        complete = false;
-        break;
-      }
-    }
-    if (complete) return { type: 'line', cells: [0,1,2,3,4].map(r => ({ col: cols[c], row: r })) };
-  }
-
-  // Check diagonals (2)
-  let diag1 = true, diag2 = true;
-  for (let i = 0; i < 5; i++) {
-    if (!(cols[i] === 'N' && i === 2) && !drawnSet.has(card.grid[cols[i]][i].number)) diag1 = false;
-    if (!(cols[4-i] === 'N' && i === 2) && !drawnSet.has(card.grid[cols[4-i]][i].number)) diag2 = false;
-  }
-  if (diag1) return { type: 'line', cells: cols.map((c, i) => ({ col: c, row: i })) };
-  if (diag2) return { type: 'line', cells: cols.map((c, i) => ({ col: c, row: 4-i })) };
-
-  // Check four corners
-  if (drawnSet.has(card.grid.B[0].number) &&
-      drawnSet.has(card.grid.O[0].number) &&
-      drawnSet.has(card.grid.B[4].number) &&
-      drawnSet.has(card.grid.O[4].number)) {
-    return {
-      type: 'four_corners',
-      cells: [
-        { col: 'B', row: 0 },
-        { col: 'O', row: 0 },
-        { col: 'B', row: 4 },
-        { col: 'O', row: 4 }
-      ]
-    };
-  }
-
-  return null;
-}
+const { detectWin: checkWin } = require('./winDetection');
 
 // Helper to create a test card
 function makeCard(numbers) {

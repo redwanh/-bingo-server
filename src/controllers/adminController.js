@@ -1,22 +1,13 @@
 ﻿const User = require('../models/User');
-const Transaction = require('../models/Transaction');
-const Notification = require('../models/Notification');
 const AppError = require('../utils/AppError');
 const logger = require('../utils/logger');
+const { isValidObjectId, sanitizeSearch, buildRegexOr } = require('../utils/queryFilters');
+const { parsePagination, buildPagination } = require('../utils/pagination');
+const { applyBalanceChange } = require('../services/balanceService');
 
 // Constants
-const MAX_PAGE_SIZE = 50;
-const DEFAULT_PAGE_SIZE = 20;
-const MAX_SEARCH_LENGTH = 100;
 const ALLOWED_ROLES = ['user', 'admin', 'superadmin', 'finance', 'game'];
-const isValidObjectId = (id) => /^[0-9a-fA-F]{24}$/.test(id);
 const MAX_DEPOSIT = 5000;
-
-// Sanitize search input
-const sanitizeSearch = (search) => {
-  if (!search || typeof search !== 'string') return '';
-  return search.slice(0, MAX_SEARCH_LENGTH).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').trim();
-};
 
 // ========== BALANCE MANAGEMENT ==========
 
@@ -46,40 +37,26 @@ exports.addBalance = async (req, res, next) => {
     const user = await User.findById(req.params.id);
     if (!user) return next(new AppError('User not found', 404));
 
-    const balanceBefore = user.walletBalance || 0;
-    const balanceAfter = balanceBefore + numAmount;
+    const balanceAfter = (user.walletBalance || 0) + numAmount;
 
-    // 🔥 Update user balance
-    user.walletBalance = balanceAfter;
-    await user.save();
-
-    // 🔥 Create transaction record
-    const transaction = await Transaction.create({
-      userId: user._id,
-      type: 'admin_deposit',
-      amount: numAmount,
-      balanceBefore,
-      balanceAfter,
-      direction: 'credit',
-      status: 'completed',
-      description: description || `Admin deposit by ${req.user.fullName || req.user.phone}`,
-      performedBy: req.user._id,
-      performedByRole: req.user.role,
+    const { balanceBefore, transaction } = await applyBalanceChange({
+      user,
+      delta: numAmount,
+      transaction: {
+        type: 'admin_deposit',
+        description: description || `Admin deposit by ${req.user.fullName || req.user.phone}`,
+        performedBy: req.user._id,
+        performedByRole: req.user.role,
+      },
+      notification: {
+        type: 'balance',
+        title: '💰 Balance Added',
+        message: `${numAmount.toLocaleString()} has been added to your account. New balance: ${balanceAfter.toLocaleString()}`,
+        priority: 'normal',
+        amount: numAmount,
+      },
+      incrementUnread: true,
     });
-
-    // 🔥 Create notification for the user
-    await Notification.create({
-      user: user._id,
-      type: 'balance',
-      title: '💰 Balance Added',
-      message: `${numAmount.toLocaleString()} has been added to your account. New balance: ${balanceAfter.toLocaleString()}`,
-      priority: 'normal',
-      amount: numAmount,
-      transactionId: transaction._id,
-    });
-
-    // Increment unread count
-    await User.findByIdAndUpdate(user._id, { $inc: { unreadNotifications: 1 } });
 
     // Log
     logger.money('Admin deposit', {
@@ -129,36 +106,25 @@ exports.chargeUser = async (req, res, next) => {
     }
 
     const balanceAfter = balanceBefore - numAmount;
-    user.walletBalance = balanceAfter;
-    await user.save();
 
-    // 🔥 Create transaction record
-    const transaction = await Transaction.create({
-      userId: user._id,
-      type: 'admin_charge',
-      amount: -numAmount,
-      balanceBefore,
-      balanceAfter,
-      direction: 'debit',
-      status: 'completed',
-      description: description || `Admin charge by ${req.user.fullName || req.user.phone}`,
-      performedBy: req.user._id,
-      performedByRole: req.user.role,
+    const { transaction } = await applyBalanceChange({
+      user,
+      delta: -numAmount,
+      transaction: {
+        type: 'admin_charge',
+        description: description || `Admin charge by ${req.user.fullName || req.user.phone}`,
+        performedBy: req.user._id,
+        performedByRole: req.user.role,
+      },
+      notification: {
+        type: 'balance',
+        title: '💸 Balance Deducted',
+        message: `${numAmount.toLocaleString()} has been deducted from your account. New balance: ${balanceAfter.toLocaleString()}`,
+        priority: 'high',
+        amount: numAmount,
+      },
+      incrementUnread: true,
     });
-
-    // 🔥 Create notification
-    await Notification.create({
-      user: user._id,
-      type: 'balance',
-      title: '💸 Balance Deducted',
-      message: `${numAmount.toLocaleString()} has been deducted from your account. New balance: ${balanceAfter.toLocaleString()}`,
-      priority: 'high',
-      amount: numAmount,
-      transactionId: transaction._id,
-    });
-
-    // Increment unread count
-    await User.findByIdAndUpdate(user._id, { $inc: { unreadNotifications: 1 } });
 
     // Log
     logger.money('Admin charge', {
@@ -189,20 +155,13 @@ exports.chargeUser = async (req, res, next) => {
 // @route   GET /api/admin/users
 exports.getAllUsers = async (req, res, next) => {
   try {
-    const page = Math.max(1, parseInt(req.query.page) || 1);
-    const limit = Math.min(MAX_PAGE_SIZE, Math.max(1, parseInt(req.query.limit) || DEFAULT_PAGE_SIZE));
-    const skip = (page - 1) * limit;
+    const { page, limit, skip } = parsePagination(req.query);
     const filter = {};
 
     if (req.query.search) {
       const safeSearch = sanitizeSearch(req.query.search);
       if (safeSearch) {
-        filter.$or = [
-          { phone: { $regex: safeSearch, $options: 'i' } },
-          { fullName: { $regex: safeSearch, $options: 'i' } },
-          { username: { $regex: safeSearch, $options: 'i' } },
-          { email: { $regex: safeSearch, $options: 'i' } },
-        ];
+        filter.$or = buildRegexOr(['phone', 'fullName', 'username', 'email'], safeSearch);
       }
     }
 
@@ -225,7 +184,7 @@ exports.getAllUsers = async (req, res, next) => {
 
     res.status(200).json({
       success: true, users,
-      pagination: { page, limit, total, pages: Math.ceil(total / limit), hasNextPage: page < Math.ceil(total / limit), hasPrevPage: page > 1 },
+      pagination: buildPagination(page, limit, total),
     });
   } catch (error) {
     logger.error('Failed to fetch users', { error: error.message });

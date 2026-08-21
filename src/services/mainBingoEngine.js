@@ -4,6 +4,7 @@ const MainBingoRule = require('../models/MainBingoRule');
 const Card = require('../models/Card');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
+const bingo = require('../utils/bingo');
 
 class MainBingoEngine {
   constructor(io) {
@@ -17,11 +18,7 @@ class MainBingoEngine {
 }
 
   getBingoLetter(num) {
-    if (num <= 15) return 'B'; 
-    if (num <= 30) return 'I';
-    if (num <= 45) return 'N'; 
-    if (num <= 60) return 'G'; 
-    return 'O';
+    return bingo.getBingoLetter(num);
   }
 
   async startGamePlay(gameId) {

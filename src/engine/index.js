@@ -7,6 +7,7 @@ const BingoService = require('./bingo');
 const Game = require('../models/Game');
 const GameConfig = require('../models/GameConfig');
 const timerManager = require('../utils/TimerManager');
+const bingo = require('../utils/bingo');
 
 class GameEngine {
   constructor(io) {
@@ -49,39 +50,19 @@ class GameEngine {
   }
 
   shuffleNumbers() {
-    const n = [];
-    for (let i = 1; i <= 75; i++) n.push(i);
-    for (let i = n.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [n[i], n[j]] = [n[j], n[i]];
-    }
-    return n;
+    return bingo.shuffledNumbers();
   }
   
   getBingoLetter(n) {
-    if (n <= 15) return 'B';
-    if (n <= 30) return 'I';
-    if (n <= 45) return 'N';
-    if (n <= 60) return 'G';
-    return 'O';
+    return bingo.getBingoLetter(n);
   }
   
   generateGrid() {
-    const c = {
-      B: this.genCol(1, 15),
-      I: this.genCol(16, 30),
-      N: this.genCol(31, 45),
-      G: this.genCol(46, 60),
-      O: this.genCol(61, 75)
-    };
-    c.N[2] = { number: 0, isMarked: true };
-    return c;
+    return bingo.generateGrid();
   }
   
   genCol(min, max) {
-    const s = new Set();
-    while (s.size < 5) s.add(Math.floor(Math.random() * (max - min + 1)) + min);
-    return Array.from(s).map(n => ({ number: n, isMarked: false }));
+    return bingo.generateColumn(min, max);
   }
 
   async initializeRoom(roomId) {

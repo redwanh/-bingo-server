@@ -8,6 +8,8 @@ const Card = require('../models/FB_Card');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 const GameConfig = require('../models/GameConfig');
+const bingo = require('../utils/bingo');
+const { detectWin } = require('./winDetection');
 
 
 // 🔥 Helper: Mark drawn numbers on a card grid
@@ -69,20 +71,11 @@ class FB_FastBingoEngine {
   // HELPERS
   // =====================
   getBingoLetter(number) {
-    if (number <= 15) return 'B';
-    if (number <= 30) return 'I';
-    if (number <= 45) return 'N';
-    if (number <= 60) return 'G';
-    return 'O';
+    return bingo.getBingoLetter(number);
   }
 
   shuffleNumbers() {
-    const numbers = Array.from({ length: 75 }, (_, i) => i + 1);
-    for (let i = numbers.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [numbers[i], numbers[j]] = [numbers[j], numbers[i]];
-    }
-    return numbers;
+    return bingo.shuffledNumbers();
   }
 
   clearTimers(roomId) {
@@ -145,43 +138,7 @@ class FB_FastBingoEngine {
   // WIN DETECTION
   // =====================
   checkWin(card, drawnNumbers) {
-    const cols = ['B', 'I', 'N', 'G', 'O'];
-    const drawnSet = new Set(drawnNumbers.map(d => d.number));
-
-    for (let r = 0; r < 5; r++) {
-      let complete = true;
-      for (let c = 0; c < 5; c++) {
-        if (cols[c] === 'N' && r === 2) continue;
-        if (!drawnSet.has(card.grid[cols[c]][r].number)) { complete = false; break; }
-      }
-      if (complete) return { type: 'line', cells: cols.map(c => ({ col: c, row: r })) };
-    }
-
-    for (let c = 0; c < 5; c++) {
-      let complete = true;
-      for (let r = 0; r < 5; r++) {
-        if (cols[c] === 'N' && r === 2) continue;
-        if (!drawnSet.has(card.grid[cols[c]][r].number)) { complete = false; break; }
-      }
-      if (complete) return { type: 'line', cells: [0,1,2,3,4].map(r => ({ col: cols[c], row: r })) };
-    }
-
-    let diag1 = true, diag2 = true;
-    const cells1 = [], cells2 = [];
-    for (let i = 0; i < 5; i++) {
-      if (!(cols[i] === 'N' && i === 2) && !drawnSet.has(card.grid[cols[i]][i].number)) diag1 = false;
-      else cells1.push({ col: cols[i], row: i });
-      if (!(cols[4-i] === 'N' && i === 2) && !drawnSet.has(card.grid[cols[4-i]][i].number)) diag2 = false;
-      else cells2.push({ col: cols[4-i], row: i });
-    }
-    if (diag1) return { type: 'line', cells: cells1 };
-    if (diag2) return { type: 'line', cells: cells2 };
-
-    if (drawnSet.has(card.grid.B[0].number) && drawnSet.has(card.grid.O[0].number) &&
-        drawnSet.has(card.grid.B[4].number) && drawnSet.has(card.grid.O[4].number)) {
-      return { type: 'four_corners', cells: [{ col:'B',row:0 },{ col:'O',row:0 },{ col:'B',row:4 },{ col:'O',row:4 }] };
-    }
-    return null;
+    return detectWin(card, drawnNumbers);
   }
 
   // =====================
