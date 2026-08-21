@@ -36,11 +36,11 @@ router.post('/send-otp', otpLimiter, otpValidation, validate, sendOTP);
 router.post('/send-registration-otp', otpLimiter, otpValidation, validate, sendRegistrationOTP);
 router.post('/send-login-otp', otpLimiter, otpValidation, validate, sendLoginOTP);
 router.post('/verify-otp', otpLimiter, verifyOtpValidation, validate, verifyOTP);
-router.get('/otp-status/:phone', getOTPStatus);
-router.post('/google', googleValidation, validate, googleAuth);
+router.get('/otp-status/:phone', otpLimiter, getOTPStatus);
+router.post('/google', authLimiter, googleValidation, validate, googleAuth);
 
 // Account lock
-router.post('/lock-account', otpValidation, validate, lockAccount);
+router.post('/lock-account', authLimiter, otpValidation, validate, lockAccount);
 
 // Auth routes
 router.post('/register', authLimiter, registerValidation, validate, register);
