@@ -3,6 +3,7 @@ const Transaction = require('../models/Transaction');
 const Withdrawal = require('../models/Withdrawal');
 const Notification = require('../models/Notification');
 const AppError = require('../utils/AppError');
+const { isStaff } = require('../middleware/resourceAccess');
 
 // Add balance to user
 exports.addBalance = async (req, res, next) => {
@@ -139,8 +140,15 @@ exports.getUserNotifications = async (req, res, next) => {
 exports.markNotificationRead = async (req, res, next) => {
   try {
     const { notificationId } = req.params;
-    const notification = await Notification.findByIdAndUpdate(notificationId, { isRead: true, readAt: new Date() }, { new: true });
+    const notification = await Notification.findById(notificationId);
     if (!notification) return next(new AppError('Notification not found', 404));
+    if (!isStaff(req.user, ['admin', 'superadmin', 'finance'])
+      && notification.user.toString() !== req.user._id.toString()) {
+      return next(new AppError('Not authorized', 403));
+    }
+    notification.isRead = true;
+    notification.readAt = new Date();
+    await notification.save();
     res.status(200).json({ success: true, data: notification });
   } catch (error) { next(error); }
 };

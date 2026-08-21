@@ -4,6 +4,7 @@ const { protect } = require('../middleware/auth');
 const Game = require('../models/Game');
 const User = require('../models/User');
 const mongoose = require('mongoose');
+const { ownerOrStaff, validateObjectId } = require('../middleware/resourceAccess');
 
 // ============================================
 // GET /api/user-game-history/all
@@ -61,7 +62,7 @@ router.get('/all', protect, async (req, res) => {
 // GET /api/user-game-history/user/:userId
 // NUCLEAR SOLUTION - Multiple query attempts
 // ============================================
-router.get('/user/:userId', protect, async (req, res) => {
+router.get('/user/:userId', protect, validateObjectId('userId'), ownerOrStaff(), async (req, res) => {
     try {
         const userId = req.params.userId;
         console.log('🔍 1. Received userId:', userId);
@@ -207,7 +208,7 @@ router.get('/user/:userId', protect, async (req, res) => {
 // ============================================
 // GET /api/user-game-history/stats/:userId
 // ============================================
-router.get('/stats/:userId', protect, async (req, res) => {
+router.get('/stats/:userId', protect, validateObjectId('userId'), ownerOrStaff(), async (req, res) => {
     try {
         const userId = req.params.userId;
         console.log('📊 Stats for user:', userId);
@@ -268,7 +269,7 @@ router.get('/stats/:userId', protect, async (req, res) => {
 // ============================================
 // GET /api/user-game-history/recent/:userId
 // ============================================
-router.get('/recent/:userId', protect, async (req, res) => {
+router.get('/recent/:userId', protect, validateObjectId('userId'), ownerOrStaff(), async (req, res) => {
     try {
         const userId = req.params.userId;
         const limit = parseInt(req.query.limit) || 10;

@@ -5,6 +5,8 @@ const otpService = require('../services/otpService');
 const { generateAccessToken, generateRefreshToken, verifyRefreshToken } = require('../utils/jwt');
 const AppError = require('../utils/AppError');
 const { OAuth2Client } = require('google-auth-library');
+const exposeOtpInResponse = process.env.EXPOSE_OTP_IN_RESPONSE === 'true'
+  && process.env.NODE_ENV !== 'production';
 
 // ============================================
 // HELPERS
@@ -17,19 +19,11 @@ const generateAndSaveTokens = async (user) => {
   const accessToken = generateAccessToken(user._id, user.role);
   const refreshToken = generateRefreshToken(user._id);
   
-  console.log('🔍 [SAVE] Token being saved:', refreshToken);
-  console.log('🔍 [SAVE] Token length:', refreshToken.length);
-  
   await RefreshToken.create({
     token: refreshToken,
     user: user._id,
     expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
   });
-  console.log('🔍 [SAVE] User ID type:', typeof user._id);
-console.log('🔍 [SAVE] User ID:', user._id);
-console.log('🔍 [SAVE] User ID string:', user._id.toString());
-  console.log('🔍 [SAVE] ✅ Saved successfully');
-  
   return { accessToken, refreshToken };
 };
 /**
@@ -61,7 +55,7 @@ exports.sendRegistrationOTP = async (req, res, next) => {
     res.status(200).json({
       success: true,
       ...result,
-      code: process.env.NODE_ENV !== 'production' ? result.code : undefined,
+      code: exposeOtpInResponse ? result.code : undefined,
     });
   } catch (error) {
     if (error.statusCode) return next(error);
@@ -109,7 +103,7 @@ exports.sendLoginOTP = async (req, res, next) => {
     res.status(200).json({
       success: true,
       ...result,
-      code: process.env.NODE_ENV !== 'production' ? result.code : undefined,
+      code: exposeOtpInResponse ? result.code : undefined,
     });
   } catch (error) {
     if (error.statusCode) return next(error);
@@ -134,7 +128,7 @@ exports.sendOTP = async (req, res, next) => {
     res.status(200).json({
       success: true,
       ...result,
-      code: process.env.NODE_ENV !== 'production' ? result.code : undefined,
+      code: exposeOtpInResponse ? result.code : undefined,
     });
   } catch (error) {
     if (error.statusCode) return next(error);
@@ -255,18 +249,34 @@ exports.login = async (req, res) => {
       return res.status(401).json({ success: false, message: 'Invalid credentials' });
     }
 
+    if (user.lockUntil && user.lockUntil > new Date()) {
+      const waitSeconds = Math.ceil((user.lockUntil.getTime() - Date.now()) / 1000);
+      return res.status(423).json({
+        success: false,
+        message: 'Account temporarily locked. Please try again later.',
+        retryAfterSeconds: waitSeconds
+      });
+    }
+
+    if (user.lockUntil && user.lockUntil <= new Date()) {
+      user.loginAttempts = 0;
+      user.lockUntil = undefined;
+      await user.save();
+    }
+
     // Check password
     const isMatch = await user.comparePassword(password);
     if (!isMatch) {
       user.loginAttempts = (user.loginAttempts || 0) + 1;
 
-      // Lock account after 5 failed attempts
+      // Temporarily lock account after 5 failed attempts
       if (user.loginAttempts >= 5) {
-        user.isActive = false;
+        user.lockUntil = new Date(Date.now() + 15 * 60 * 1000);
         await user.save();
-        return res.status(401).json({
+        return res.status(423).json({
           success: false,
-          message: 'Account locked due to too many failed attempts',
+          message: 'Account temporarily locked. Please try again later.',
+          retryAfterSeconds: 15 * 60
         });
       }
 
@@ -281,7 +291,7 @@ exports.login = async (req, res) => {
 
     // Reset login attempts on success
     user.loginAttempts = 0;
-
+    user.lockUntil = undefined;
    
 
     // 🔥 FIRST: Revoke old tokens
@@ -316,9 +326,10 @@ exports.login = async (req, res) => {
 
 exports.googleAuth = async (req, res) => {
   try {
-    const { code, phone, fullName, password } = req.body;
+    const { code, credential, phone, fullName, password } = req.body;
+    const googleCode = code || credential;
 
-    if (!code) {
+    if (typeof googleCode !== 'string' || !googleCode) {
       return res.status(400).json({ success: false, message: 'No code provided' });
     }
 
@@ -329,7 +340,7 @@ exports.googleAuth = async (req, res) => {
 );
 
     // Exchange code for tokens
-    const { tokens } = await googleClient.getToken(code);
+    const { tokens } = await googleClient.getToken(googleCode);
     const ticket = await googleClient.verifyIdToken({
       idToken: tokens.id_token,
       audience: process.env.GOOGLE_CLIENT_ID,
@@ -339,7 +350,9 @@ exports.googleAuth = async (req, res) => {
     const { email, name, sub: googleId } = payload;
 
     // Find or create user
-    let user = await User.findOne({ $or: [{ email }, { phone }] });
+    const userQuery = [{ email }];
+    if (typeof phone === 'string' && phone) userQuery.push({ phone });
+    let user = await User.findOne({ $or: userQuery });
     let isNewUser = false;
 
     if (!user) {
@@ -386,32 +399,19 @@ exports.googleAuth = async (req, res) => {
 exports.refreshToken = async (req, res, next) => {
   try {
     const { refreshToken } = req.body;
-    console.log('🔍 [REFRESH] Token received:', refreshToken ? 'YES' : 'NO');
-
     if (!refreshToken) {
-      console.log('🔍 [REFRESH] No token in request body');
       return next(new AppError('Refresh token required', 400));
     }
 
     // Verify JWT
-    console.log('🔍 [REFRESH] Verifying JWT...');
     const decoded = verifyRefreshToken(refreshToken);
-    console.log('🔍 [REFRESH] JWT valid, user:', decoded.id);
 
     // Find and revoke old token
-       // Find and revoke old token
-    console.log('🔍 [REFRESH] Client token length:', refreshToken.length);
-    console.log('🔍 [REFRESH] Client token:', refreshToken.substring(0, 50) + '...');
-
     // Check ALL unrevoked tokens for this user
     const allTokens = await RefreshToken.find({ user: decoded.id, isRevoked: false });
-    console.log('🔍 [REFRESH] Total tokens in DB for user:', allTokens.length);
     
     let storedToken = null;
     for (const t of allTokens) {
-      console.log('🔍 [REFRESH] DB token:', t.token.substring(0, 50) + '...');
-      console.log('🔍 [REFRESH] DB token length:', t.token.length);
-      console.log('🔍 [REFRESH] Exact match:', t.token === refreshToken);
       if (t.token === refreshToken) {
         storedToken = t;
         break;
@@ -419,22 +419,16 @@ exports.refreshToken = async (req, res, next) => {
     }
 
     if (!storedToken) {
-      console.log('🔍 [REFRESH] No matching token found');
       return next(new AppError('Invalid refresh token', 401));
     }
-    console.log('🔍 [REFRESH] Decoded ID type:', typeof decoded.id);
-console.log('🔍 [REFRESH] Decoded ID:', decoded.id);
 
-    console.log('🔍 [REFRESH] ✅ Match found!');
     // Revoke old token
     storedToken.isRevoked = true;
     await storedToken.save();
-    console.log('🔍 [REFRESH] Old token revoked');
 
     // Generate new tokens
     const newAccessToken = generateAccessToken(decoded.id, decoded.role);
     const newRefreshToken = generateRefreshToken(decoded.id);
-    console.log('🔍 [REFRESH] New tokens generated');
 
     // Save new refresh token
     await RefreshToken.create({
@@ -442,24 +436,19 @@ console.log('🔍 [REFRESH] Decoded ID:', decoded.id);
       user: decoded.id,
       expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
     });
-    console.log('🔍 [REFRESH] New token saved to DB');
 
     // Update user session
     await User.findByIdAndUpdate(decoded.id, {
       currentSessionToken: newAccessToken,
       lastActive: new Date(),
     });
-    console.log('🔍 [REFRESH] User session updated');
 
     res.status(200).json({
       success: true,
       accessToken: newAccessToken,
       refreshToken: newRefreshToken,
     });
-    console.log('🔍 [REFRESH] ✅ Success');
   } catch (error) {
-    console.error('🔍 [REFRESH] ❌ Error:', error.name, '-', error.message);
-
     if (error.name === 'JsonWebTokenError') {
       return next(new AppError('Invalid refresh token', 401));
     }

@@ -38,10 +38,37 @@ const verifyOtpValidation = [
     .withMessage('Valid OTP code required')
 ];
 
+const resetPasswordValidation = [
+  body('phone')
+    .matches(/^\+\d{10,15}$/)
+    .withMessage('Valid phone number required'),
+  body('code')
+    .matches(/^\d+$/)
+    .withMessage('Valid numeric OTP code required'),
+  body('newPassword')
+    .isLength({ min: 6 })
+    .withMessage('Password must be at least 6 characters')
+];
+
+const refreshTokenValidation = [
+  body('refreshToken')
+    .isString()
+    .notEmpty()
+    .withMessage('Refresh token is required')
+];
+
+const googleValidation = [
+  body('code').optional().isString().withMessage('Google code must be a string'),
+  body('credential').optional().isString().withMessage('Google credential must be a string'),
+  body('phone').optional().isString().withMessage('Phone must be a string')
+];
+
 module.exports = {
   registerValidation,
   loginValidation,
   otpValidation,
-  verifyOtpValidation
+  verifyOtpValidation,
+  resetPasswordValidation,
+  refreshTokenValidation,
+  googleValidation
 };
-

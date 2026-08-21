@@ -7,6 +7,7 @@ const {
   getUserNotifications, markNotificationRead, markAllNotificationsRead,
   getWithdrawals,
 } = require('../controllers/financeController');
+const { ownerOrStaff, validateObjectId } = require('../middleware/resourceAccess');
 
 // Balance management
 router.post('/users/:userId/add-balance', protect, authorize('superadmin', 'admin', 'finance'), addBalance);
@@ -21,8 +22,8 @@ router.get('/reconciliation', protect, authorize('superadmin', 'admin', 'finance
 router.get('/withdrawals', protect, authorize('superadmin', 'admin', 'finance'), getWithdrawals);
 
 // Notifications
-router.get('/users/:userId/notifications', protect, getUserNotifications);
-router.put('/notifications/:notificationId/read', protect, markNotificationRead);
-router.put('/users/:userId/notifications/read-all', protect, markAllNotificationsRead);
+router.get('/users/:userId/notifications', protect, validateObjectId('userId'), ownerOrStaff('userId', ['admin', 'superadmin', 'finance']), getUserNotifications);
+router.put('/notifications/:notificationId/read', protect, validateObjectId('notificationId'), markNotificationRead);
+router.put('/users/:userId/notifications/read-all', protect, validateObjectId('userId'), ownerOrStaff('userId', ['admin', 'superadmin', 'finance']), markAllNotificationsRead);
 
 module.exports = router;

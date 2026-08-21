@@ -6,6 +6,12 @@ const CardGenerator = require('../services/cardGenerator');
 
 async function seedAll() {
   try {
+    const adminPassword = process.env.SEED_ADMIN_PASSWORD;
+    const playerPassword = process.env.SEED_PLAYER_PASSWORD;
+    if (!adminPassword || !playerPassword) {
+      throw new Error('SEED_ADMIN_PASSWORD and SEED_PLAYER_PASSWORD are required');
+    }
+
     await mongoose.connect(process.env.MONGODB_URI);
     console.log('✅ MongoDB connected\n');
 
@@ -27,7 +33,7 @@ async function seedAll() {
     // Super Admin
     await User.create({
       phone: '+251900000000',
-      password: 'Admin@1234',
+      password: adminPassword,
       fullName: 'Super Admin',
       username: 'admin',
       role: 'superadmin',
@@ -35,12 +41,12 @@ async function seedAll() {
       isVerified: true,
       walletBalance: 10000
     });
-    console.log('   ✅ Super Admin: +251900000000 / Admin@1234');
+    console.log('   ✅ Super Admin: +251900000000');
 
     // Regular Admin
     await User.create({
       phone: '+251900000001',
-      password: 'Admin@1234',
+      password: adminPassword,
       fullName: 'Game Admin',
       username: 'gameadmin',
       role: 'admin',
@@ -48,7 +54,7 @@ async function seedAll() {
       isVerified: true,
       walletBalance: 5000
     });
-    console.log('   ✅ Admin: +251900000001 / Admin@1234');
+    console.log('   ✅ Admin: +251900000001');
 
     // Test Users (20 players) - Use create() for EACH to trigger hashing
     const names = [
@@ -62,7 +68,7 @@ async function seedAll() {
     for (let i = 0; i < 20; i++) {
       await User.create({
         phone: `+2519100000${i.toString().padStart(2, '0')}`,
-        password: 'Test@1234',
+        password: playerPassword,
         fullName: names[i],
         username: `player${i + 1}`,
         role: 'user',
@@ -71,7 +77,7 @@ async function seedAll() {
         walletBalance: Math.floor(Math.random() * 5000) + 100
       });
     }
-    console.log('   ✅ 20 Test Players: +251910000000 to +251910000019 / Test@1234\n');
+    console.log('   ✅ 20 Test Players: +251910000000 to +251910000019\n');
 
     // ============================================
     // 3. CREATE BINGO CARDS (10,000)
@@ -111,7 +117,7 @@ async function seedAll() {
     const sampleUsers = await User.find().limit(3).select('+password');
     for (const u of sampleUsers) {
       const isHashed = u.password.startsWith('$2a$') || u.password.startsWith('$2b$');
-      console.log(`   ${u.phone}: ${isHashed ? '✅ HASHED' : '❌ NOT HASHED'} (${u.password.substring(0, 20)}...)`);
+      console.log(`   ${u.phone}: ${isHashed ? '✅ HASHED' : '❌ NOT HASHED'}`);
     }
     console.log('');
 
@@ -140,15 +146,15 @@ async function seedAll() {
     console.log('─────────────────────────────────────');
     console.log('  Super Admin:');
     console.log('    Phone:    +251900000000');
-    console.log('    Password: Admin@1234');
+    console.log('    Password: provided via SEED_ADMIN_PASSWORD');
     console.log('    Role:     superadmin\n');
     console.log('  Game Admin:');
     console.log('    Phone:    +251900000001');
-    console.log('    Password: Admin@1234');
+    console.log('    Password: provided via SEED_ADMIN_PASSWORD');
     console.log('    Role:     admin\n');
     console.log('  Test Players (20):');
     console.log('    Phone:    +251910000000 to +251910000019');
-    console.log('    Password: Test@1234');
+    console.log('    Password: provided via SEED_PLAYER_PASSWORD');
     console.log('    Role:     user\n');
 
     console.log('🎴 SAMPLE CARD (#1):');

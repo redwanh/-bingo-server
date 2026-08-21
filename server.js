@@ -18,22 +18,14 @@ const GameSocket = require('./src/socket/gameSocket');
 // 🔥 NEW IMPORTS
 const FB_FastBingoEngine = require('./src/engine/FB_FastBingoEngine');
 const FB_FastBingoSocket = require('./src/socket/FB_fastBingoSocket');
+const { ALLOWED_ORIGINS, isAllowedOrigin } = require('./src/config/cors');
+const sanitizeMongoInput = require('./src/middleware/sanitizeMongoInput');
 
 // ══════════════════════════════════════
 // CONFIGURATION
 // ══════════════════════════════════════
-const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:3000';
-const PLAYER_URL = process.env.PLAYER_URL || 'http://localhost:3001';
 const NODE_ENV = process.env.NODE_ENV || 'development';
 const PORT = process.env.PORT || 5000;
-
-const allowedOrigins = [
-    CLIENT_URL, PLAYER_URL,
-    'http://127.0.0.1:3000', 'http://127.0.0.1:3001', 'http://127.0.0.1:5000',
-    'https://bingo-admin-9z6w.onrender.com',
-    'https://bingo-server-kd6t.onrender.com',
-    'https://player-app-0qoe.onrender.com',
-].filter(Boolean);
 
 // ══════════════════════════════════════
 // APP SETUP
@@ -48,10 +40,13 @@ app.use(helmet({
 }));
 
 app.use((req, res, next) => {
-    res.header('Access-Control-Allow-Origin', req.headers.origin || '*');
+    const origin = req.headers.origin;
+    if (isAllowedOrigin(origin)) {
+        if (origin) res.header('Access-Control-Allow-Origin', origin);
+        res.header('Access-Control-Allow-Credentials', 'true');
+    }
     res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS');
     res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Accept');
-    res.header('Access-Control-Allow-Credentials', 'true');
     res.header('Access-Control-Max-Age', '86400');
     if (req.method === 'OPTIONS') return res.status(200).end();
     next();
@@ -59,6 +54,7 @@ app.use((req, res, next) => {
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(sanitizeMongoInput);
 if (NODE_ENV === 'development') app.use(morgan('dev'));
 
 app.get('/health', (req, res) => res.json({ status: 'ok', timestamp: new Date().toISOString() }));
@@ -118,7 +114,14 @@ app.use(errorHandler);
 // SERVER & SOCKET SETUP
 const server = http.createServer(app);
 const io = socketIo(server, {
-    cors: { origin: '*', methods: ['GET', 'POST'], credentials: true },
+    cors: {
+        origin: (origin, callback) => {
+            if (isAllowedOrigin(origin)) return callback(null, true);
+            callback(new Error('Not allowed by CORS'));
+        },
+        methods: ['GET', 'POST'],
+        credentials: true
+    },
     pingTimeout: 120000, pingInterval: 30000, connectTimeout: 30000,
     maxHttpBufferSize: 1e6, transports: ['websocket', 'polling'],
 });
@@ -126,6 +129,17 @@ const io = socketIo(server, {
 // START SERVER
 async function startServer() {
     try {
+        const missing = ['JWT_SECRET', 'JWT_REFRESH_SECRET', 'MONGODB_URI']
+            .filter(name => !process.env[name]);
+        const shortSecrets = ['JWT_SECRET', 'JWT_REFRESH_SECRET']
+            .filter(name => process.env[name] && process.env[name].length < 32);
+        if (missing.length || shortSecrets.length) {
+            const problems = [];
+            if (missing.length) problems.push(`missing: ${missing.join(', ')}`);
+            if (shortSecrets.length) problems.push(`JWT secrets must be at least 32 characters: ${shortSecrets.join(', ')}`);
+            throw new Error(`Invalid startup configuration (${problems.join('; ')})`);
+        }
+
         await connectDB();
         console.log('✅ Database connected');
 
