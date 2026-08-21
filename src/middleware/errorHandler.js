@@ -1,28 +1,68 @@
-﻿const AppError = require('../utils/AppError');
+const AppError = require('../utils/AppError');
+const logger = require('../utils/logger');
+
+const normalize = (err) => {
+  if (err.code === 11000 && err.keyValue) {
+    const field = Object.keys(err.keyValue)[0];
+    return new AppError(`${field} already exists`, 400);
+  }
+
+  if (err.name === 'ValidationError' && err.errors) {
+    const messages = Object.values(err.errors).map(e => e.message);
+    return new AppError(messages.join('. '), 400);
+  }
+
+  if (err.name === 'CastError') {
+    return new AppError('Resource not found', 404);
+  }
+
+  if (err.name === 'JsonWebTokenError') {
+    return new AppError('Invalid token', 401);
+  }
+
+  if (err.name === 'TokenExpiredError') {
+    return new AppError('Token expired', 401);
+  }
+
+  if (err.code === 'LIMIT_FILE_SIZE') {
+    return new AppError('File is too large', 400);
+  }
+
+  return err;
+};
 
 const errorHandler = (err, req, res, next) => {
-  let error = { ...err, message: err.message };
+  const error = normalize(err);
+  const statusCode = error.statusCode || error.status || 500;
 
-  // Mongoose duplicate key
-  if (err.code === 11000) {
-    const field = Object.keys(err.keyValue)[0];
-    error = new AppError(`${field} already exists`, 400);
+  const context = {
+    method: req.method,
+    url: req.originalUrl,
+    statusCode,
+    userId: req.user?._id?.toString(),
+    code: err.code,
+    name: err.name,
+    stack: err.stack
+  };
+
+  if (statusCode >= 500) {
+    logger.error(error.message || 'Unhandled request error', context);
+  } else {
+    logger.warn(error.message || 'Request failed', context);
   }
 
-  // Mongoose validation error
-  if (err.name === 'ValidationError') {
-    const messages = Object.values(err.errors).map(e => e.message);
-    error = new AppError(messages.join('. '), 400);
-  }
+  // Response already started - let Express close the connection
+  if (res.headersSent) return next(err);
 
-  // Mongoose cast error
-  if (err.name === 'CastError') {
-    error = new AppError('Resource not found', 404);
-  }
+  // Never leak internals of unexpected failures to clients
+  const isOperational = error instanceof AppError || error.isOperational === true;
+  const message = statusCode >= 500 && !isOperational
+    ? 'Internal server error'
+    : error.message || 'Internal server error';
 
-  res.status(error.statusCode || 500).json({
+  res.status(statusCode).json({
     success: false,
-    message: error.message || 'Internal server error',
+    message,
     ...(process.env.NODE_ENV === 'development' && { stack: err.stack })
   });
 };

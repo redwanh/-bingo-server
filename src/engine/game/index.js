@@ -99,7 +99,8 @@ class GameFlowService {
       gameId: game.gameId || game._id, gameNumber: game.gameNumber,
       prizePool: game.prizePool, playerCount: this.engine.getPlayerCount(game), totalCards: game.totalCards
     });
-    Game.updateOne({ _id: game._id }, { $set: { status: 'in_progress', startTime: new Date() } }).catch(() => {});
+    Game.updateOne({ _id: game._id }, { $set: { status: 'in_progress', startTime: new Date() } })
+      .catch(e => console.error(`❌ [START] Failed to mark game ${game._id} in_progress:`, e));
     this.drawNumbers(roomId, game, config);
   }
 
@@ -113,7 +114,7 @@ class GameFlowService {
     Card.countDocuments({ gameId, status: 'registered', isBlocked: false, bingoCalled: false }).then(count => {
       activeCountCache = count;
       this.activeCardCounts.set(gameId.toString(), count);
-    });
+    }).catch(e => console.error(`❌ [DRAW] Failed to count active cards for game ${gameId}:`, e));
 
     timerManager.createInterval(`draw_${roomId}`, async () => {
       if (idx % 10 === 0 || !cachedGame) {
@@ -152,7 +153,8 @@ class GameFlowService {
       // 🔥 ONLY ONE EMIT
       this.engine.io.to(roomId).emit('numberDrawn', { number: num, letter, drawCount: idx + 1, totalNumbers: cachedGame.allNumbers.length });
       
-      Game.updateOne({ _id: gameId }, { $set: { currentNumber: { number: num, letter } }, $push: { drawnNumbers: { number: num, letter } } }).catch(() => {});
+      Game.updateOne({ _id: gameId }, { $set: { currentNumber: { number: num, letter } }, $push: { drawnNumbers: { number: num, letter } } })
+        .catch(e => console.error(`❌ [DRAW] Failed to persist number ${num} for game ${gameId}:`, e));
 
       if (config?.autoBingoEnabled && idx >= 4) {
         const allRegisteredCards = await Card.find({ gameId, status: 'registered', isBlocked: false, bingoCalled: false }).lean();
@@ -256,12 +258,17 @@ async endGracePeriod(roomId, gameId) {
 
   async scheduleNewGame(roomId) {
     setTimeout(async () => {
-      const conf = await GameConfig.findOne({ roomId }).lean();
-      if (conf) {
-        const ln = await Game.getLatestGameNumber(roomId);
-        const ng = await Game.create({ gameId: String(ln + 1).padStart(10, '0'), gameNumber: ln + 1, roomId, status: 'scheduled', allNumbers: this.engine.shuffleNumbers(), timerDuration: conf.waitTimeSeconds });
-        this.engine.games.set(roomId, ng);
-        this.engine.io.to(roomId).emit('newGameCreated', { gameId: ng.gameId, gameNumber: ng.gameNumber });
+      try {
+        const conf = await GameConfig.findOne({ roomId }).lean();
+        if (conf) {
+          const ln = await Game.getLatestGameNumber(roomId);
+          const ng = await Game.create({ gameId: String(ln + 1).padStart(10, '0'), gameNumber: ln + 1, roomId, status: 'scheduled', allNumbers: this.engine.shuffleNumbers(), timerDuration: conf.waitTimeSeconds });
+          this.engine.games.set(roomId, ng);
+          this.engine.io.to(roomId).emit('newGameCreated', { gameId: ng.gameId, gameNumber: ng.gameNumber });
+        }
+      } catch (e) {
+        console.error(`❌ [NEW GAME] Failed to create next game for ${roomId}:`, e);
+        this.engine.io.to(roomId).emit('gameError', { message: 'Could not start the next game. Please refresh.' });
       }
     }, 1000);
   }

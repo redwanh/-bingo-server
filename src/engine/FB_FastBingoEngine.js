@@ -369,18 +369,22 @@ if (!updatedGame) {
     }, 1000);
 
     gameTimers.countdown = setTimeout(async () => {
-      clearInterval(gameTimers.tick);
-      const current = await Game.findById(game._id);
-      if (!current || current.status === 'completed') return;
-      const playerCount = current.players.length;
-      if (playerCount >= config.minPlayersToStart) {
-        await this.startGame(roomId, current, config);
-      } else if (playerCount === 0 && config.resetOnNoPlayers) {
-        await Game.updateOne({ _id: game._id }, { $set: { timerStartedAt: new Date() } });
-        this.io.to(roomId).emit('countdownReset', { timerStartedAt: new Date(), timerDuration: config.waitTimeSeconds });
-        this.startCountdown(roomId, current, config);
-      } else {
-        this.startPlayerPoll(roomId, current, config);
+      try {
+        clearInterval(gameTimers.tick);
+        const current = await Game.findById(game._id);
+        if (!current || current.status === 'completed') return;
+        const playerCount = current.players.length;
+        if (playerCount >= config.minPlayersToStart) {
+          await this.startGame(roomId, current, config);
+        } else if (playerCount === 0 && config.resetOnNoPlayers) {
+          await Game.updateOne({ _id: game._id }, { $set: { timerStartedAt: new Date() } });
+          this.io.to(roomId).emit('countdownReset', { timerStartedAt: new Date(), timerDuration: config.waitTimeSeconds });
+          this.startCountdown(roomId, current, config);
+        } else {
+          this.startPlayerPoll(roomId, current, config);
+        }
+      } catch (err) {
+        console.error(`❌ [FB COUNTDOWN] Error for ${roomId}:`, err);
       }
     }, durationMs);
 
@@ -395,16 +399,20 @@ if (!updatedGame) {
 
   startPlayerPoll(roomId, game, config) {
     const poll = setInterval(async () => {
-      const current = await Game.findById(game._id).lean();
-      if (!current || current.status === 'completed') { clearInterval(poll); return; }
-      const playerCount = current.players.length;
-      if (playerCount >= config.minPlayersToStart) {
-        clearInterval(poll);
-        await this.startGame(roomId, await Game.findById(game._id), config);
-      } else if (playerCount === 0 && config.resetOnNoPlayers) {
-        clearInterval(poll);
-        await Game.updateOne({ _id: game._id }, { $set: { timerStartedAt: new Date() } });
-        this.startCountdown(roomId, current, config);
+      try {
+        const current = await Game.findById(game._id).lean();
+        if (!current || current.status === 'completed') { clearInterval(poll); return; }
+        const playerCount = current.players.length;
+        if (playerCount >= config.minPlayersToStart) {
+          clearInterval(poll);
+          await this.startGame(roomId, await Game.findById(game._id), config);
+        } else if (playerCount === 0 && config.resetOnNoPlayers) {
+          clearInterval(poll);
+          await Game.updateOne({ _id: game._id }, { $set: { timerStartedAt: new Date() } });
+          this.startCountdown(roomId, current, config);
+        }
+      } catch (err) {
+        console.error(`❌ [FB POLL] Error for ${roomId}:`, err);
       }
     }, 3000);
     const existing = this.timers.get(roomId) || {};
@@ -429,26 +437,30 @@ if (!updatedGame) {
     let drawIndex = 0;
 
     const drawTimer = setInterval(async () => {
-      const current = await Game.findById(gameId).lean();
-      if (!current || ['completed', 'grace_period', 'bingo_called'].includes(current.status)) {
-        clearInterval(drawTimer); return;
+      try {
+        const current = await Game.findById(gameId).lean();
+        if (!current || ['completed', 'grace_period', 'bingo_called'].includes(current.status)) {
+          clearInterval(drawTimer); return;
+        }
+        if (drawIndex >= current.allNumbers.length) {
+          clearInterval(drawTimer);
+          await this.endGameNoWinner(roomId, current);
+          return;
+        }
+        const number = current.allNumbers[drawIndex];
+        const letter = this.getBingoLetter(number);
+        await Game.updateOne({ _id: gameId }, {
+          $set: { currentNumber: { number, letter } },
+          $push: { drawnNumbers: { number, letter, drawnAt: new Date() } }
+        });
+        this.io.to(roomId).emit('numberDrawn', { number, letter, drawCount: drawIndex + 1, totalNumbers: current.allNumbers.length });
+        if (config.autoBingoEnabled && drawIndex >= 4) {
+          await this.checkAutoBingo(roomId, gameId, config);
+        }
+        drawIndex++;
+      } catch (err) {
+        console.error(`❌ [FB DRAW] Error drawing number for ${roomId}:`, err);
       }
-      if (drawIndex >= current.allNumbers.length) {
-        clearInterval(drawTimer);
-        await this.endGameNoWinner(roomId, current);
-        return;
-      }
-      const number = current.allNumbers[drawIndex];
-      const letter = this.getBingoLetter(number);
-      await Game.updateOne({ _id: gameId }, {
-        $set: { currentNumber: { number, letter } },
-        $push: { drawnNumbers: { number, letter, drawnAt: new Date() } }
-      });
-      this.io.to(roomId).emit('numberDrawn', { number, letter, drawCount: drawIndex + 1, totalNumbers: current.allNumbers.length });
-      if (config.autoBingoEnabled && drawIndex >= 4) {
-        await this.checkAutoBingo(roomId, gameId, config);
-      }
-      drawIndex++;
     }, config.drawIntervalSeconds * 1000);
 
     const existing = this.timers.get(roomId) || {};
@@ -570,9 +582,14 @@ if (!updatedGame) {
       this.clearTimers(roomId);
       this.scheduleNewGame(roomId);
     } catch (err) {
-      console.error('❌ endGracePeriod error:', err.message);
+      console.error('❌ endGracePeriod error:', err);
+      this.io.to(roomId).emit('gameError', { message: 'Game could not be finalized. Please refresh.' });
       // Still try to schedule new game even if cleanup fails
-      try { this.scheduleNewGame(roomId); } catch {}
+      try {
+        this.scheduleNewGame(roomId);
+      } catch (scheduleErr) {
+        console.error(`❌ [FB] Failed to schedule new game for ${roomId} after grace period error:`, scheduleErr);
+      }
     }
   }
 
@@ -615,15 +632,20 @@ async resetAllCards(roomId) {
 
 async scheduleNewGame(roomId) {
     setTimeout(async () => {
-      const config = await GameConfig.findOne({ roomId });
-      if (!config || !config.isActive) return;
-      const lastNumber = await Game.getLatestGameNumber(roomId);
-      const newGame = await Game.create({
-        gameId: `${roomId}_${String(lastNumber + 1).padStart(10, '0')}`,
-        gameNumber: lastNumber + 1, roomId, status: 'scheduled',
-        allNumbers: this.shuffleNumbers(), timerDuration: config.waitTimeSeconds
-      });
-      this.io.to(roomId).emit('newGameCreated', { gameId: newGame.gameId, gameNumber: newGame.gameNumber });
+      try {
+        const config = await GameConfig.findOne({ roomId });
+        if (!config || !config.isActive) return;
+        const lastNumber = await Game.getLatestGameNumber(roomId);
+        const newGame = await Game.create({
+          gameId: `${roomId}_${String(lastNumber + 1).padStart(10, '0')}`,
+          gameNumber: lastNumber + 1, roomId, status: 'scheduled',
+          allNumbers: this.shuffleNumbers(), timerDuration: config.waitTimeSeconds
+        });
+        this.io.to(roomId).emit('newGameCreated', { gameId: newGame.gameId, gameNumber: newGame.gameNumber });
+      } catch (err) {
+        console.error(`❌ [FB NEW GAME] Failed to create next game for ${roomId}:`, err);
+        this.io.to(roomId).emit('gameError', { message: 'Could not start the next game. Please refresh.' });
+      }
     }, 2000);
   }
 

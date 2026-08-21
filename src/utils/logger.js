@@ -44,11 +44,16 @@ class Logger {
         const fileName = `${level.toLowerCase()}_${new Date().toISOString().split('T')[0]}.log`;
         const filePath = path.join(this.logDir, fileName);
         
-        fs.appendFileSync(
-            filePath,
-            JSON.stringify(logEntry) + '\n',
-            'utf8'
-        );
+        try {
+            fs.appendFileSync(
+                filePath,
+                JSON.stringify(logEntry) + '\n',
+                'utf8'
+            );
+        } catch (e) {
+            // Logging must never break the caller
+            console.error('📝 Failed to write log file:', e.message);
+        }
     }
     
     // Convenience methods

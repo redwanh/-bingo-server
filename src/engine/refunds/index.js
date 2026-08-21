@@ -11,11 +11,19 @@ class RefundService {
     if (!game) throw new Error('Game not found');
     
     const cards = await Card.find({ gameId: game._id, status: 'registered' });
-    const stats = { totalCards: cards.length, totalAmount: 0, successfulRefunds: 0, failedRefunds: 0, refundedUsers: new Set() };
+    const stats = { totalCards: cards.length, totalAmount: 0, successfulRefunds: 0, failedRefunds: 0, refundedUsers: new Set(), errors: [] };
     
     for (const card of cards) {
       try { await this.refundSingle(card, game, reason, stats); }
-      catch (e) { stats.failedRefunds++; }
+      catch (e) {
+        stats.failedRefunds++;
+        stats.errors.push({ cardId: card._id.toString(), userId: card.userId?.toString(), error: e.message });
+        console.error(`❌ [REFUND] Failed to refund card ${card._id} (user ${card.userId}) for game ${gameId}:`, e);
+      }
+    }
+    
+    if (stats.failedRefunds > 0) {
+      console.error(`❌ [REFUND] ${stats.failedRefunds}/${stats.totalCards} refunds failed for game ${gameId}`, stats.errors);
     }
     
     game.status = 'completed'; game.endTime = new Date(); game.endReason = reason;
@@ -27,7 +35,10 @@ class RefundService {
 
   async refundSingle(card, game, reason, stats) {
     const user = await User.findById(card.userId);
-    if (!user) return;
+    if (!user) {
+      console.warn(`⚠️ [REFUND] Skipping card ${card._id}: user ${card.userId} not found`);
+      return;
+    }
     
     const amt = card.price || 0;
     user.walletBalance += amt;

@@ -4,6 +4,7 @@ const MainBingoRule = require('../models/MainBingoRule');
 const Card = require('../models/Card');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
+const logger = require('../utils/logger');
 
 class MainBingoEngine {
   constructor(io) {
@@ -446,7 +447,17 @@ checkWin(rule, card, drawnNumbers, config) {
           });
           console.log(`💰 Prize paid to ${winner.winnerName}: ${prizePerWinner} ETB`);
         } catch (txError) {
-          console.error('Transaction error:', txError.message);
+          // Balance was already credited - the missing ledger entry must be visible
+          logger.error('Prize paid but transaction record failed', {
+            userId: winner.userId?.toString(),
+            cardId: winner.cardId?.toString(),
+            gameId: game._id.toString(),
+            gameNumber: game.gameNumber,
+            amount: prizePerWinner,
+            balanceAfter: user.walletBalance,
+            error: txError.message,
+            stack: txError.stack
+          });
         }
         
             winner.prizeAmount = prizePerWinner;

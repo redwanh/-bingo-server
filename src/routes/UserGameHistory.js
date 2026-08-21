@@ -195,11 +195,9 @@ router.get('/user/:userId', protect, async (req, res) => {
         });
     } catch (error) {
         console.error('❌ CRITICAL ERROR in /user:', error);
-        console.error('❌ Error stack:', error.stack);
         res.status(500).json({
             success: false,
-            message: error.message,
-            stack: error.stack
+            message: 'Failed to load game history'
         });
     }
 });
@@ -222,14 +220,12 @@ router.get('/stats/:userId', protect, async (req, res) => {
         }).lean();
 
         // Method 2: ObjectId if no results
-        if (games.length === 0) {
-            try {
-                const objectId = new mongoose.Types.ObjectId(userId);
-                games = await Game.find({
-                    'players.userId': objectId,
-                    status: 'completed'
-                }).lean();
-            } catch (e) {}
+        if (games.length === 0 && mongoose.Types.ObjectId.isValid(userId)) {
+            const objectId = new mongoose.Types.ObjectId(userId);
+            games = await Game.find({
+                'players.userId': objectId,
+                status: 'completed'
+            }).lean();
         }
 
         let totalGames = games.length;
@@ -286,16 +282,14 @@ router.get('/recent/:userId', protect, async (req, res) => {
         .lean();
 
         // Method 2: ObjectId if no results
-        if (games.length === 0) {
-            try {
-                const objectId = new mongoose.Types.ObjectId(userId);
-                games = await Game.find({
-                    'players.userId': objectId
-                })
-                .sort({ endTime: -1, createdAt: -1 })
-                .limit(limit)
-                .lean();
-            } catch (e) {}
+        if (games.length === 0 && mongoose.Types.ObjectId.isValid(userId)) {
+            const objectId = new mongoose.Types.ObjectId(userId);
+            games = await Game.find({
+                'players.userId': objectId
+            })
+            .sort({ endTime: -1, createdAt: -1 })
+            .limit(limit)
+            .lean();
         }
 
         const history = games.map(game => {
