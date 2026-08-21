@@ -183,7 +183,7 @@ router.post('/bingo', protect, async (req, res) => {
   }
 });
 // server/routes/mainBingo.js
-router.get('/debug-cards', protect, async (req, res) => {
+router.get('/debug-cards', protect, authorize('admin', 'superadmin'), async (req, res) => {
   try {
     const Card = require('../models/Card');
     
@@ -507,7 +507,7 @@ router.delete('/cards/:id', protect, async (req, res) => {
 });
 
 // TEMPORARY: Seed cards (remove after use)
-router.get('/seed-cards', async (req, res) => {
+router.get('/seed-cards', protect, authorize('superadmin'), async (req, res) => {
   try {
     const Card = require('../models/Card');
     const CardGenerator = require('../services/cardGenerator');
@@ -661,7 +661,6 @@ function validateMainBingoWin(rule, card) {
 }
 
 module.exports = router;
-
 
 
 

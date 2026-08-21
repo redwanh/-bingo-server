@@ -3,10 +3,18 @@
 # ============================================
 
 param(
-    [string]$baseUrl = "http://167.233.204.54",
-    [string]$adminPhone = "+251900000000",
-    [string]$adminPassword = "Admin@1234"
+    [string]$baseUrl = $env:BINGO_BASE_URL,
+    [string]$adminPhone = $env:BINGO_ADMIN_PHONE,
+    [string]$adminPassword = $env:BINGO_ADMIN_PASSWORD,
+    [string]$playerPassword = $env:BINGO_PLAYER_PASSWORD
 )
+
+if ([string]::IsNullOrWhiteSpace($baseUrl) -or
+    [string]::IsNullOrWhiteSpace($adminPhone) -or
+    [string]::IsNullOrWhiteSpace($adminPassword) -or
+    [string]::IsNullOrWhiteSpace($playerPassword)) {
+    throw "BINGO_BASE_URL, BINGO_ADMIN_PHONE, BINGO_ADMIN_PASSWORD, and BINGO_PLAYER_PASSWORD are required."
+}
 
 Clear-Host
 
@@ -172,7 +180,7 @@ $playersWithCards = @()
 $playersWithoutCards = @()
 
 foreach ($phone in $playerPhones) {
-    $playerBody = @{ phone = $phone; password = "Test@1234" } | ConvertTo-Json
+    $playerBody = @{ phone = $phone; password = $playerPassword } | ConvertTo-Json
     
     try {
         $playerLogin = Invoke-RestMethod `

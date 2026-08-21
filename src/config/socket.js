@@ -3,16 +3,12 @@
  */
 
 const socketIo = require('socket.io');
+const { ALLOWED_ORIGINS } = require('./cors');
 
 const SOCKET_CONFIG = {
     // CORS for Socket.IO
     cors: {
-        origin: [
-            process.env.CLIENT_URL || 'http://localhost:3000',
-            process.env.PLAYER_URL || 'http://localhost:3001',
-            'http://127.0.0.1:3000',
-            'http://127.0.0.1:3001',
-        ],
+        origin: ALLOWED_ORIGINS,
         methods: ['GET', 'POST'],
         credentials: true,
         allowedHeaders: ['Content-Type', 'Authorization']
@@ -23,7 +19,7 @@ const SOCKET_CONFIG = {
     pingInterval: 25000,
     
     // Buffer size
-    maxHttpBufferSize: 1e8, // 100MB
+    maxHttpBufferSize: 1e6, // 1MB
     
     // Transport
     transports: ['websocket', 'polling'],

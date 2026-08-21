@@ -4,6 +4,7 @@ const { protect } = require('../middleware/auth');
 const MainBingoGame = require('../models/MainBingoGame');
 const User = require('../models/User');
 const mongoose = require('mongoose');
+const { ownerOrStaff, validateObjectId } = require('../middleware/resourceAccess');
 
 // ============================================
 // GET /api/main-bingo-history/all
@@ -91,7 +92,7 @@ router.get('/all', protect, async (req, res) => {
 // GET /api/main-bingo-history/user/:userId
 // Fetch user's Main Bingo game history
 // ============================================
-router.get('/user/:userId', protect, async (req, res) => {
+router.get('/user/:userId', protect, validateObjectId('userId'), ownerOrStaff(), async (req, res) => {
     try {
         const userId = req.params.userId;
         console.log('🔍 Main Bingo - User ID:', userId);
@@ -208,7 +209,7 @@ router.get('/user/:userId', protect, async (req, res) => {
 // GET /api/main-bingo-history/stats/:userId
 // Get user's Main Bingo statistics
 // ============================================
-router.get('/stats/:userId', protect, async (req, res) => {
+router.get('/stats/:userId', protect, validateObjectId('userId'), ownerOrStaff(), async (req, res) => {
     try {
         const userId = req.params.userId;
         console.log('📊 Main Bingo Stats for user:', userId);
@@ -284,7 +285,7 @@ router.get('/stats/:userId', protect, async (req, res) => {
 // GET /api/main-bingo-history/recent/:userId
 // Get user's recent Main Bingo games
 // ============================================
-router.get('/recent/:userId', protect, async (req, res) => {
+router.get('/recent/:userId', protect, validateObjectId('userId'), ownerOrStaff(), async (req, res) => {
     try {
         const userId = req.params.userId;
         const limit = parseInt(req.query.limit) || 10;
